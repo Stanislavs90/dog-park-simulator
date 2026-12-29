@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <title>Dog park simulator</title>
-<meta name="description" content="A 3D dog simulator game built with three.js. Pick one of ten breeds with layered fur, name it, choose a coat, then run around a park: fetch a ball, herd sheep into a pen, dig up bones, jump hurdles, swim, do tricks and greet the other dogs. Sunny, sunset and snow settings, touch stick and keyboard controls. Also: dog game, pet simulator, dog park, virtual pet.">
+<meta name="description" content="A 3D dog simulator game built with three.js. Play as Jaxx, a scruffy silver mix in a blue harness, or pick one of ten breeds with layered fur, name it, choose a coat, then run around a park: fetch a ball, herd sheep into a pen, dig up bones, jump hurdles, swim, do tricks and greet the other dogs. Sunny, sunset and snow settings, touch stick and keyboard controls. Also: dog game, pet simulator, dog park, virtual pet.">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Ccircle cx='16' cy='16' r='16' fill='%23d5352a'/%3E%3Cg fill='%23fff'%3E%3Cellipse cx='16' cy='20.500' rx='6.200' ry='5'/%3E%3Ccircle cx='8' cy='14.500' r='2.500'/%3E%3Ccircle cx='13' cy='9.500' r='2.700'/%3E%3Ccircle cx='19' cy='9.500' r='2.700'/%3E%3Ccircle cx='24' cy='14.500' r='2.500'/%3E%3C/g%3E%3C/svg%3E">
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,viewport-fit=cover">
 <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -162,16 +162,17 @@ THREE.ShaderChunk.tonemapping_pars_fragment=THREE.ShaderChunk.tonemapping_pars_f
 const FUR=makeFurTexture(),RIM={value:.5};
 
 function furMaterials(sp){
-  const u={uFur:{value:FUR},uN:{value:16},uLean:{value:sp.lean},uCurl:{value:sp.curl},uFreq:{value:sp.freq/sp.H*.58},uSway:{value:new THREE.Vector3()},uWet:{value:0},uRim:RIM};
+  const u={uFur:{value:FUR},uN:{value:16},uLean:{value:sp.lean},uCurl:{value:sp.curl},uFreq:{value:sp.freq/sp.H*.58},uSway:{value:new THREE.Vector3()},uGriz:{value:sp.griz||0},uWet:{value:0},uRim:RIM};
   const fur=new THREE.MeshLambertMaterial({vertexColors:true});fur.alphaToCoverage=true;Object.assign(fur,{blending:THREE.CustomBlending,blendSrc:THREE.OneFactor,blendDst:THREE.ZeroFactor,blendSrcAlpha:THREE.ZeroFactor,blendDstAlpha:THREE.OneFactor});
   fur.onBeforeCompile=s=>{Object.assign(s.uniforms,u);
     s.vertexShader='attribute vec4 aFlow;uniform float uN,uLean,uWet;uniform vec3 uSway;varying float vH,vLen;varying vec3 vP;\n'+s.vertexShader.replace('#include <begin_vertex>',`
       vH=(float(gl_InstanceID)+1.)/uN;vP=position;vLen=aFlow.w*(1.-.45*uWet);float ln=clamp(uLean+uWet*.5,0.,.95);
       vec3 transformed=position+(objectNormal*vH*(1.-ln*vH*.72)+aFlow.xyz*ln*vH*vH)*vLen+(uSway*vH*vH)*vLen;`);
-    s.fragmentShader='uniform highp sampler3D uFur;uniform float uCurl,uFreq,uWet,uRim;varying float vH,vLen;varying vec3 vP;\n'+s.fragmentShader.replace('#include <color_fragment>',`#include <color_fragment>
+    s.fragmentShader='uniform highp sampler3D uFur;uniform float uCurl,uFreq,uWet,uRim,uGriz;varying float vH,vLen;varying vec3 vP;\n'+s.fragmentShader.replace('#include <color_fragment>',`#include <color_fragment>
       if(vLen<.0012)discard;
       vec3 q=vP*uFreq*mix(vec3(1.25,.85,.6),vec3(1.),uCurl);vec4 t=texture(uFur,q);float big=texture(uFur,q*.62+.3).g,tint=texture(uFur,q*.31).b;
       float hg=mix(t.r,t.r*.35+big*.8,uCurl);float w=max(.07,fwidth(hg)*.9);float a=smoothstep(vH-w,vH+w*.7,hg);if(a<.3)discard;
+      diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.40,.35,.28),uGriz*smoothstep(.25,.95,vH)*smoothstep(.45,.8,t.r)*.5);
       diffuseColor.a=a;diffuseColor.rgb*=mix(.54,1.12,pow(vH,.8))*mix(.86,1.1,tint)*mix(1.,mix(.72,1.12,big),uCurl)*(1.-.35*uWet);`)
       .replace('#include <opaque_fragment>',`float rim=pow(1.-abs(dot(normalize(vNormal),normalize(vViewPosition))),2.5);outgoingLight+=diffuseColor.rgb*rim*vH*uRim;\n#include <opaque_fragment>`)};
   const base=new THREE.MeshLambertMaterial({vertexColors:true});
@@ -323,11 +324,50 @@ function makeShape(raw){
       const v2=1+q.n*.07;a.setXYZ(i,r[0]*v2,r[1]*v2,r[2]*v2)}a.needsUpdate=true};
   return shape}
 
+// Jaxx's harness: a padded chest loop and a girth strap, traced onto his real surface so they bend with him.
+// y, z: loop centre (z from the front legs). u: the way down/forward. w: strap width at the back and at the chest.
+const HARN=[{y:.735,z:.0,u:[-.72,.694],w:[.05,.155]},{y:.665,z:-.205,u:[-.992,-.125],w:[.055,.075]}];
+const harnessW=(b,a)=>lerp(b.w[0],b.w[1],ss(2.1,1.0,Math.abs(a)));
+function underHarness(c){let k=0;for(const b of HARN){const y=c.y-b.y,z=c.z-c.zF-b.z,[p,q]=b.u,s=Math.abs(y*q-z*p),w=harnessW(b,Math.atan2(c.ax,y*p+z*q))/2;k=Math.max(k,ss(w+.02,w-.006,s))}return k}
+function harnessOf(sh){const{sp,H,F,geo,J}=sh,P=[],C=[],SI=[],SW=[],I=[],navy=hex(sp.harness),trim=mix3(navy,[0,0,0],.45),A=geo.attributes,bp=A.position.array,n=72,m=8;let top;
+  for(const b of HARN){const[uy,uz]=b.u,cy=b.y*H,cz=(sp.L/2+b.z)*H,off=P.length/3;
+    const ray=(i,j)=>{const a=(i/n*2-1)*PI,s=j/m*2-1,w=harnessW(b,a)*H;return[Math.sin(a),Math.cos(a)*uy,Math.cos(a)*uz,cy+uz*s*w/2,cz-uy*s*w/2,s]},TT=[];
+    for(let i=0;i<=n;i++)for(let j=0;j<=m;j++){const[dx,dy,dz,oy,oz]=ray(i,j);let t=.62*H;for(let q=0;q<70;q++){const d=F(dx*t,oy+dy*t,oz+dz*t);if(d<.0004)break;t-=Math.max(.0004,d*.7)}TT.push(t)}
+    // cloth bridges the hollows between chest and shoulders
+    const at=(i,j)=>TT[((i+n)%n)*(m+1)+j];for(let k=0;k<60;k++)for(let i=0;i<n;i++)for(let j=0;j<=m;j++){let v=(at(i-1,j)+at(i+1,j))/2;if(j&&j<m)v=Math.max(v,(at(i,j-1)+at(i,j+1))/2);if(v>at(i,j))TT[i*(m+1)+j]=v}for(let j=0;j<=m;j++)TT[n*(m+1)+j]=TT[j];
+    for(let i=0;i<=n;i++){
+      for(let j=0;j<=m;j++){const[dx,dy,dz,oy,oz,s]=ray(i,j),t=TT[i*(m+1)+j];
+        const x=dx*t,y=oy+dy*t,z=oz+dz*t,g=gradient(F,x,y,z,.004),l=Math.hypot(...g)||1,e=Math.abs(s)>.99?.004:Math.abs(s)>.7?.026:.031,X=x+g[0]/l*e*H,Y=y+g[1]/l*e*H,Z=z+g[2]/l*e*H;P.push(X,Y,Z);C.push(...(Math.abs(s)>.7?trim:navy));
+        let bd=9,bi=0;for(let v=0;v<bp.length;v+=3){const d=(bp[v]-x)**2+(bp[v+1]-y)**2+(bp[v+2]-z)**2;if(d<bd){bd=d;bi=v/3}}for(let k=0;k<4;k++){SI.push(A.skinIndex.array[bi*4+k]);SW.push(A.skinWeight.array[bi*4+k])}
+        if(b===HARN[1]&&i===0&&j===m/2)top=[X,Y,Z];if(i<n&&j<m){const o=off+i*(m+1)+j;I.push(o,o+1,o+m+1,o+1,o+m+2,o+m+1)}}}}
+  const g=new THREE.BufferGeometry();g.setAttribute('position',new THREE.BufferAttribute(new Float32Array(P),3));g.setAttribute('color',new THREE.BufferAttribute(new Float32Array(C),3));g.setAttribute('skinIndex',new THREE.BufferAttribute(new Uint16Array(SI),4));g.setAttribute('skinWeight',new THREE.BufferAttribute(new Float32Array(SW),4));g.setIndex(I);g.computeVertexNormals();
+  const ty=top[1]-J[2][1],tz=top[2]-J[2][2],ring=join([[new THREE.BoxGeometry(.03,.007,.02),'#15171d',M4(0,ty+.001,tz+.016,.15)],[new THREE.TorusGeometry(.0105,.0019,8,20),'#cfd4da',M4(0,ty+.006,tz-.008,1.0)]]);
+  return{g,ring}}
+
 // ───────── the breeds ─────────
 // Sizes are shares of height at the shoulder (H, metres). paint(c, palette) colours one point of the coat:
 // c.y height, c.z towards the head, c.h = head coordinates, c.ny/nz = which way the surface faces, c.n/N = noise.
 const near=(h,x,y,z,r)=>ss(r,r*.55,Math.hypot(h[0]-x,h[1]-y,h[2]-z));
 const BREEDS={
+jaxx:{name:'Scruffy mix',dog:'Jaxx',about:'Not a breed, just Jaxx. Silver mop, white toes, stub of a tail and a smart blue harness.',stat:[.68,.4,.72,.85],special:['Head tilt','tilt'],run:7.6,pitch:1.35,harness:'#22336f',
+  H:.35,L:.87,ribW:.188,ribH:.24,ribY:.665,ribL:.38,hipW:.16,hipH:.172,loin:.165,legX:.122,legR:1.22,fj:[.60,.40,.13],hj:[.69,.43,.2],thigh:.128,paw:1.2,nk:{y:.80,z:-.03,len:.27,a:1.0,r0:.165,r1:.14},S:.168,skull:[1.02,.92,1.02],cheek:.44,brow:.22,griz:1,
+  mz:{len:1.0,w:.56,h:.5,y:-.1,tip:.84,flew:.1},ear:{x:.92,y:.80,z:.40,len:1.5,w:.52,up:1.05,dn:1.55,fwd:.2,face:1.3},eye:{x:.45,y:.33,r:.185,c:'#2f1c0e'},nose:1,noseC:'#2c211f',tl:{y:.80,len:.13,r0:.038,r1:.022,rest:1.1,curl:.1},
+  fur:{body:.055,neck:.1,head:.085,muzzle:.07,legs:.06,paw:.035,tail:.11,ear:.13},feather:.03,lean:.58,curl:.12,droop:.7,freq:13,cells:.03,
+  mod(c){const h=c.h;
+    if(c.head){c.len+=c.head*.02*ss(.55,1.05,h[1]);c.len*=1+.95*c.n*c.head;if(c.head>.4&&h[1]>.4)c.flow=[c.flow[0]+c.x*9+c.n*1.6,.15+c.n*1.2,.45+c.N*1.6]}
+    if(c.mz){const top=ss(-.02,.28,h[1]-h[0]*.35)*ss(1.3,1.65,h[2]);c.len*=1-.93*c.mz*top;c.len+=c.mz*.05*ss(-.05,-.4,h[1]);c.len*=1+.8*c.n*c.mz;c.flow=[c.flow[0]+c.nx*.9,-1.35*ss(.35,-.25,h[1]),.35]}
+    c.len+=.035*(c.legF+c.legH)*ss(.55,.35,c.y)*ss(.06,.16,c.y);c.len*=1+.7*c.n*(c.legF+c.legH);if(c.legF+c.legH>.4)c.flow=[c.flow[0]+c.N*1.2,c.flow[1],c.flow[2]+c.n*1.3];c.len*=1-.86*underHarness(c)*ss(.2,.5,c.torso+c.neck+c.legF)},
+  coats:[['#4a4543','#8d847b','#c3b49f','#fbf5ea','#231d1c','#cfae86']],
+  paint(c,[g,s,m,w,k,t]){const h=c.h,sp=.5+.5*c.n;if(c.ear)return c.in?mix3(k,s,.25):mix3(m,s,.25+.35*sp);
+    let r=mix3(g,s,ss(.1,.75,c.n)*.42+ss(0,.6,c.N)*.12);
+    if(c.torso)r=mix3(r,mix3(s,m,.35),c.torso*ss(.52,.42,c.y+c.N*.05)*.75);
+    if(c.legH)r=mix3(r,mix3(s,m,.45+.3*sp),c.legH*ss(.62,.42,c.y+c.n*.06));
+    if(c.legF)r=mix3(r,mix3(mix3(g,s,.3),m,.62*ss(.25,.85,sp)),c.legF*ss(.62,.5,c.y));
+    r=mix3(r,mix3(s,m,.35),c.paw);const f=c.z>0,tz=c.z-(f?c.zF:-c.zF-.1),toe=(c.paw+c.leg)*(f?ss(.12,.075,c.y-tz*.35+c.n*.012):ss(.075,.045,c.y-tz*.45+c.n*.01));r=mix3(r,w,clamp(toe*1.15));
+    if(c.neck){r=mix3(r,mix3(s,m,.4),c.neck*ss(-.1,.5,c.nz)*.7);r=mix3(r,k,c.neck*near(h,.9,-.45,.35,1.15)*.9)}
+    if(c.tail)r=mix3(r,mix3(s,m,.3),c.tail*ss(.5,1,c.tt)*.7);
+    if(c.head){let q=mix3(m,s,ss(0,.6,c.n)*.65+ss(.1,.6,c.N)*.2);q=mix3(q,t,c.mz*ss(.2,-.35,h[1])*.75);q=mix3(q,k,ss(.5,.8,h[0]+c.n*.05)*ss(.55,.2,h[1])*ss(1.2,.85,h[2])*.92);
+      q=mix3(q,mix3(k,s,.22),c.mz*ss(-.08,.12,h[1]-h[0]*.5)*ss(1.4,1.7,h[2]));q=mix3(q,hex('#5f3a28'),near(h,.52,.22,1.42,.5)*.75);r=mix3(r,q,ss(.15,.6,c.head))}return r}},
 golden:{name:'Golden retriever',dog:'Honey',about:'Scottish gundog with a soft mouth. Will bring back any ball, forever.',stat:[.72,.45,.7,1],special:['Happy wiggle','wiggle'],run:8.6,pitch:.95,
   H:.58,L:.84,ribW:.185,ear:{len:1.45,w:.66,y:.78,x:.9,z:.6},fur:{body:.05,neck:.085,tail:.085,legs:.022,ear:.05,head:.03},feather:.15,ruff:.035,tl:{len:.66,rest:.12,curl:.05},mz:{len:1.4,w:.6,h:.56},
   coats:[['#cc9049','#f1d8a8','#b0713a'],['#e2c493','#f5e8cd','#c9a066'],['#9c4f1f','#c9803f','#7a3a16']],
@@ -404,7 +444,7 @@ const SHEEP={name:'Sheep',H:.68,L:.78,ribW:.235,ribH:.27,ribY:.66,ribL:.42,hipW:
   mod(c){c.flow=[0,-.2,0];if(c.head)c.len+=c.head*.09*ss(.75,1,c.h[1])*ss(1,.6,c.h[2]);c.len+=c.leg*.07*ss(.45,.6,c.y)},
   coats:[['#efe7d6','#2a2624','#d9ceb6']],
   paint(c,[w,d,s]){if(c.ear)return d;let r=mix3(w,s,ss(.6,.4,c.y)*.6);r=mix3(r,d,Math.max(c.head*ss(.045,.02,c.len),c.leg*ss(.52,.42,c.y),c.paw));return r}};
-const ORDER=['golden','husky','corgi','poodle','scottie','collie','shepherd','doodle','bernard','sheepdog'];
+const ORDER=['jaxx','golden','husky','corgi','poodle','scottie','collie','shepherd','doodle','bernard','sheepdog'];
 
 // ───────── a living creature ─────────
 const POSE={hy:0,sy:0,an:0,sz:0,fd:0,fz:1,fx:0,fang:0,faL:0,faR:0,ay:-.12,az:.26,aang:.2,hd:0,hz:1.05,hx:0,hang:0,ha:0,hay:-.36,haz:.08,np:0,hp:0,lev:1,yaw:0,hr:0,sp:0,bend:0,roll:0,jaw:0,ear:0,tb:0,tc:0,wag:.35,wr:9,eye:1};
@@ -432,7 +472,7 @@ const tmp=new THREE.Vector3(),tm1=new THREE.Matrix4(),tm2=new THREE.Matrix4(),MC
 const LEGS=[[13,2,1,0],[16,2,-1,0],[19,0,1,1],[22,0,-1,1]]; // first bone, parent, side, hind?
 const angOf=(a,b)=>Math.atan2(b[2]-a[2],-(b[1]-a[1])); // 0 = straight down, + = forward
 const glossy=new THREE.MeshPhongMaterial({vertexColors:true,shininess:90,specular:0x666666}),tongueM=new THREE.MeshPhongMaterial({color:0xe07a80,shininess:40,specular:0x333333});
-const flatM=new THREE.MeshLambertMaterial({vertexColors:true});
+const flatM=new THREE.MeshLambertMaterial({vertexColors:true}),strapM=new THREE.MeshLambertMaterial({vertexColors:true,side:THREE.DoubleSide});
 
 function faceParts(sh){const{sp,S,J,eye,nose}=sh,r=sp.eye.r*S,h=J[5],E=[];
   const cap=(rad,th)=>new THREE.SphereGeometry(rad,20,8,0,TAU,0,th);
@@ -457,6 +497,7 @@ class Creature{
     this.tongue.position.set(0,S*(sp.mz.y-sp.mz.h*.86)+J[5][1]-J[6][1]+S*.2,S*.35);head.add(this.eyes,this.nose);B[6].add(this.tongue);
     if(o.collar){const r=(sp.nk.r0*.45+sp.nk.r1*.55)*H+Math.min(sp.fur.neck*H*.62,.036),g=join([[new THREE.TorusGeometry(r,.0105*Math.max(.85,H/.5),8,32),o.collar],[new THREE.CylinderGeometry(.017,.017,.004,14),'#f0c64a',M4(0,-r-.018,.004,PI/2)]]);const c=new THREE.Mesh(g,glossy);c.rotation.x=-sp.nk.a-.1;c.castShadow=true;B[4].add(c);
       if(sp.keg){const k=new THREE.Mesh(join([[new THREE.CylinderGeometry(.055,.055,.15,16),'#8a5427',M4(0,0,0,0,0,PI/2)],[new THREE.CylinderGeometry(.062,.062,.05,16),'#a2652f',M4(0,0,0,0,0,PI/2)],[new THREE.TorusGeometry(.058,.006,6,20),'#3b3f45',M4(.045,0,0,0,PI/2)],[new THREE.TorusGeometry(.058,.006,6,20),'#3b3f45',M4(-.045,0,0,0,PI/2)],[new THREE.BoxGeometry(.035,.008,.012),'#ffffff',M4(0,0,.061)],[new THREE.BoxGeometry(.008,.035,.012),'#ffffff',M4(0,0,.061)]]),flatM);k.position.set(0,-r-.055,.03);k.castShadow=true;c.add(k);k.rotation.x=-c.rotation.x}}
+    if(sp.harness){const h=shape.harn||=harnessOf(shape),b=new THREE.SkinnedMesh(h.g,strapM);b.bind(sk,new THREE.Matrix4());b.boundingSphere=this.skin.boundingSphere;b.castShadow=b.receiveShadow=true;this.body.add(b);const k=new THREE.Mesh(h.ring,glossy);k.castShadow=true;B[2].add(k)}
     // leg measurements
     this.L=LEGS.map(([b,p,s,hind])=>{const a=J[b],k=J[b+1],n=J[b+2],t=(hind?shape.pH:shape.pF);return{b,p,s,hind,a,off:[a[0]-J[p][0],a[1]-J[p][1],a[2]-J[p][2]],l1:Math.hypot(k[1]-a[1],k[2]-a[2]),l2:Math.hypot(n[1]-k[1],n[2]-k[2]),l3:Math.hypot(t[1]-n[1],t[2]-n[2]),A1:angOf(a,k),A2:angOf(k,n),A3:angOf(n,t),t}});
     this.P={...POSE};this.G={...POSE};this.pose='stand';this.ph=Math.random();this.gait=0;this.speed=0;this.head=0;this.x=0;this.z=0;this.y=0;this.vy=0;this.air=0;this.jumpY=0;this.look=0;this.lookP=0;this.wagT=Math.random()*9;this.t=Math.random()*99;this.blink=2;this.turn=0;this.pant=0;this.anim=null;this.wet=0;this.earS=0;this.earV=0;this.sway=new THREE.Vector3();this.shake=0;this.barkT=0;this.joy=.6;this.rate=7;this.wade=0}
@@ -644,8 +685,9 @@ const snd=(()=>{let A,out,muted=false;const start=()=>{if(A){A.resume?.();return
     chime:on((t,ns=[0,4,7,12])=>ns.forEach((n,i)=>{const o=A.createOscillator(),g=A.createGain();o.type='triangle';o.frequency.value=523*2**(n/12);env(g,t+i*.09,.008,.4,.2);o.connect(g).connect(out);o.start(t+i*.09);o.stop(t+i*.09+.6)}))}})();
 
 // ───────── saved bits ─────────
-const S0={breed:'golden',coats:{},names:{},fetched:0,bones:[],best:0,jumps:[],met:[],swum:0,weather:'sunny',mute:false,played:0};
+const S0={breed:'jaxx',coats:{},names:{},fetched:0,bones:[],best:0,jumps:[],met:[],swum:0,weather:'sunny',mute:false,played:0};
 let save={...S0};try{Object.assign(save,JSON.parse(localStorage.getItem('dogpark1')||'{}'))}catch(e){}
+if(!save.jaxx){save.jaxx=1;save.breed='jaxx'}
 const store=()=>{try{localStorage.setItem('dogpark1',JSON.stringify(save))}catch(e){}};
 const nameOf=k=>save.names[k]||BREEDS[k].dog;
 
@@ -691,6 +733,7 @@ function runAct(c,dt){const a=c.act;a.t+=dt;const t=a.t,k=a.k,end=()=>{c.act=nul
     case'shake':case'bigshake':c.setPose('stand');{const w=c.wet>.1;for(let i=0;i<(w?5:k==='bigshake'?2:1);i++){const an=rnd(TAU);if(w||k==='bigshake'||Math.random()<.3)PT.add(c.x+Math.cos(an)*.15,c.y+c.H*rnd(.5,1),c.z+Math.sin(an)*.15,{vx:Math.cos(an)*rnd(1,2.6),vy:rnd(.3,1.8),vz:Math.sin(an)*rnd(1,2.6),g:w?7:2,l:rnd(.4,.8),s:w?rnd(.02,.05):rnd(.02,.04),c:w?'#e6f4fa':SNOW.value?'#ffffff':'#e8e2d4',a:.8})}c.wet=Math.max(0,c.wet-dt*.8)}if(t>a.d){c.wasWet=0;end()}break;
     case'howl':c.setPose('howl',6);if(t>a.d)end();break;
     case'wiggle':c.setPose('stand');c.P.bend=Math.sin(t*15)*.42;c.wagT+=dt*14;c.P.wag=1.5;c.pant=1;c.rollX=Math.sin(t*15+.8)*.07;if((a.q=(a.q||0)-dt)<0){a.q=.4;hearts(c,2)}if(t>2.6){c.P.bend=0;end()}break;
+    case'tilt':c.setPose('sit',9);c.P.hr=.42*(t<.35?ss(.05,.35,t):t<1.35?1:t<1.7?1-2*ss(1.35,1.7,t):t<2.7?-1:-1+ss(2.7,3,t));c.P.ear=.25;if(!a.f&&t>.4){a.f=1;hearts(c,3)}if(a.f===1&&t>1.75){a.f=2;hearts(c,3)}if(t>3.1){c.P.hr=0;end()}break;
     case'dance':c.setPose('dance',8);c.head=wrap(c.head+dt*2.6*ss(.4,.8,t)*ss(3.6,3.1,t));c.speed=t>.4&&t<3.4?.28:0;if(t>3.7)end();break;
     case'flop':c.setPose(t<.28?'lie':'dead',9);if(t>.4&&!a.f){a.f=1;snd.thud();puff(c.x,c.y,c.z,22)}break;
     case'zoomies':{c.setPose('stand');const an=t*2.6;drive(c,Math.cos(an)*Math.cos(an*.5)+a.t*0,Math.sin(an*1.0),c.sp.run*.95,dt);if(Math.random()<dt*16)puff(c.x,c.y,c.z,1);c.pant=1;if(t>a.d)end()}break;
@@ -792,7 +835,7 @@ const esc=s=>String(s).replace(/[&<>"']/g,c=>`&#${c.charCodeAt(0)};`);
 $('pstats').innerHTML=['Speed','Herding','Nose','Fetch'].map(n=>`<div>${n}<span><i></i></span></div>`).join('');
 function choose(k,quiet){const old=me;me=dogs[k];if(old&&old!==me){old.x=me.x;old.z=me.z;old.y=me.y;old.act=null;old.rollX=0;old.auto=null;old.setPose('stand',30);old.ai={s:'idle',t:rnd(2)}}save.breed=k;store();if(mode!=='play'){Object.assign(me,{x:0,z:0,y:0,head:.32,speed:0,vx:0,vz:0,act:null,rollX:0,auto:null,digT:0,shake:0,wet:0});me.setPose('sit',30);if(!quiet){me.vy=1.7;me.jumpY=.01;setTimeout(()=>bark(me),260)}}
   const b=BREEDS[k];$('pname').textContent=b.name;$('pabout').textContent=b.about;$('dname').value=nameOf(k);[...$('pstats').querySelectorAll('i')].forEach((e,i)=>e.style.width=b.stat[i]*100+'%');
-  $('coats').innerHTML=b.coats.map((c,i)=>`<button aria-label="Coat ${i+1}" aria-pressed="${i===(save.coats[k]||0)}" style="background:linear-gradient(120deg,${c[0]} 52%,${c[1]} 52%)"></button>`).join('');[...$('coats').children].forEach((e,i)=>e.onclick=()=>{save.coats[k]=i;store();shapes[k].paint(i);face[k]=portrait(k);me.setPose('sit',30);me.head=.32;row();choose(k,true)});
+  $('coats').hidden=b.coats.length<2;$('coats').innerHTML=b.coats.map((c,i)=>`<button aria-label="Coat ${i+1}" aria-pressed="${i===(save.coats[k]||0)}" style="background:linear-gradient(120deg,${c[0]} 52%,${c[1]} 52%)"></button>`).join('');[...$('coats').children].forEach((e,i)=>e.onclick=()=>{save.coats[k]=i;store();shapes[k].paint(i);face[k]=portrait(k);me.setPose('sit',30);me.head=.32;row();choose(k,true)});
   [...pickRow.children].forEach(e=>e.setAttribute('aria-pressed',e.dataset.k===k));const on=pickRow.querySelector('[aria-pressed=true]');if(on)pickRow.scrollTo({left:on.offsetLeft-pickRow.clientWidth/2+37,behavior:reduced||quiet?'auto':'smooth'});plate()}
 function row(){pickRow.innerHTML=ORDER.map(k=>`<button data-k="${k}" aria-label="${BREEDS[k].name}"><img alt="" src="${face[k]}"></button>`).join('');[...pickRow.children].forEach(e=>e.onclick=()=>{snd.start();choose(e.dataset.k)})}
 $('dname').addEventListener('input',e=>{const v=e.target.value.trim();if(v)save.names[me.key]=v;else delete save.names[me.key];store();plate()});
@@ -805,7 +848,7 @@ $('go').onclick=play;$('tag').onclick=()=>{me.x=me.z=0;openPick()};
 const press=(id,f)=>$(id).addEventListener('click',e=>{snd.start();f(e);e.currentTarget.blur()});
 press('throw',()=>{closeTray();throwBall()});press('jump',jump);press('bark',()=>{bark(me)});press('tricks',()=>toggleTray());
 const tray=$('tray');function closeTray(){tray.hidden=true;$('tricks').setAttribute('aria-expanded','false')}
-function toggleTray(){if(!tray.hidden)return closeTray();const s=me.sp.special;tray.innerHTML=[[s[0],s[1],1],...TRICKS.filter(t=>t[1]!==s[1])].map(([n,k,sp])=>`<button class="chip${sp?' sp':''}" data-k="${k}">${n}</button>`).join('');[...tray.children].forEach(b=>b.onclick=()=>{snd.start();closeTray();if(me.deep){say('Not while swimming');return}if(ball.by===me)dropBall();trick(me,b.dataset.k);if(['sit','lie','paw','beg','bow'].includes(b.dataset.k))me.faceCam=.8});tray.hidden=false;$('tricks').setAttribute('aria-expanded','true')}
+function toggleTray(){if(!tray.hidden)return closeTray();const s=me.sp.special;tray.innerHTML=[[s[0],s[1],1],...TRICKS.filter(t=>t[1]!==s[1])].map(([n,k,sp])=>`<button class="chip${sp?' sp':''}" data-k="${k}">${n}</button>`).join('');[...tray.children].forEach(b=>b.onclick=()=>{snd.start();closeTray();if(me.deep){say('Not while swimming');return}if(ball.by===me)dropBall();trick(me,b.dataset.k);if(['sit','lie','paw','beg','bow','tilt'].includes(b.dataset.k))me.faceCam=.8});tray.hidden=false;$('tricks').setAttribute('aria-expanded','true')}
 const ICO={sunny:'<circle cx="12" cy="12" r="4.4"/><path d="M12 2.6v2M12 19.4v2M2.6 12h2M19.4 12h2M5.4 5.4l1.4 1.4M17.2 17.2l1.4 1.4M5.4 18.6l1.4-1.4M17.2 6.8l1.4-1.4"/>',sunset:'<path d="M7.5 16a4.5 4.5 0 0 1 9 0M2.5 16h19M6 20h12M12 5v3M4.6 9l1.8 1.6M19.4 9l-1.8 1.6"/>',snow:'<path d="M12 2.8v18.4M4 7.4l16 9.2M20 7.4L4 16.6M9.6 4.4L12 6.6l2.4-2.2M9.6 19.6l2.4-2.2 2.4 2.2"/>'};
 const icons=()=>{$('skyico').innerHTML=ICO[weather];$('sndico').innerHTML='<path d="M4 9.5v5h3.4L12 18.6V5.4L7.4 9.5z"/>'+(snd.muted?'<path d="M16 9.5l5 5M21 9.5l-5 5"/>':'<path d="M15.6 9.2a4 4 0 0 1 0 5.6M18.4 6.6a7.6 7.6 0 0 1 0 10.8"/>')};
 press('bsky',()=>{const k=Object.keys(WEATHER);setWeather(k[(k.indexOf(weather)+1)%3]);save.weather=weather;store();icons();say(WEATHER[weather].say)});
@@ -815,7 +858,7 @@ press('bjobs',()=>{closeTray();const J=[['Fetch the ball',save.fetched?`Brought 
   ['Dig up the bones',`${save.bones.length} of ${BONES.length} found. Look for bare earth`,save.bones.length===BONES.length?'Bury again':'Sniff out',()=>{if(save.bones.length===BONES.length){save.bones=[];store();say('Buried again')}const b=nearestBone();trail(b[0],b[1])}],
   ['Clear the hurdles',`${save.jumps.length} of 4 jumped clean`,'Show me',()=>{const h=HURD.find((h,i)=>!save.jumps.includes(i))||HURD[0];trail(h.x,h.z)}],
   ['Swim the pond',save.swum?'Done':SNOW.value?'Frozen today. Try skating':'Dogs paddle on their own once it gets deep','Show me',()=>trail(POND.x+5.4,POND.z+5.4)],
-  ['Meet every dog',`${save.met.length} of 9 greeted. Walk up and say hello`,'Show me',()=>{const d=all.filter(d=>d!==me&&!save.met.includes(d.key)).sort((a,b)=>near2(a,me)-near2(b,me))[0]||all.find(d=>d!==me);trail(d.x,d.z);say(`${nameOf(d.key)} is over there`)}]];
+  ['Meet every dog',`${save.met.length} of ${ORDER.length-1} greeted. Walk up and say hello`,'Show me',()=>{const d=all.filter(d=>d!==me&&!save.met.includes(d.key)).sort((a,b)=>near2(a,me)-near2(b,me))[0]||all.find(d=>d!==me);trail(d.x,d.z);say(`${nameOf(d.key)} is over there`)}]];
   $('joblist').innerHTML=J.map(([a,b,c])=>`<li><b>${a}</b><small>${esc(b)}</small><button>${c}</button></li>`).join('');[...$('joblist').querySelectorAll('button')].forEach((b,i)=>b.onclick=()=>{$('jobs').hidden=true;J[i][3]()});$('jobs').hidden=false});
 $('jobx').onclick=()=>$('jobs').hidden=true;$('jobs').onclick=e=>{if(e.target.id==='jobs')$('jobs').hidden=true};
 // one button that changes with what is nearby
@@ -827,7 +870,7 @@ function context(){let l=null,f=null;const d=(o)=>Math.hypot(o.x-me.x,o.z-me.z),
   else if(d(BOWL)<.5+me.H*.9){l='Eat';f=()=>{face2(BOWL);me.act={k:'eat',t:0}}}
   else if(d(WBOWL)<.5+me.H*.9||(!SNOW.value&&!me.deep&&pondD(me.x,me.z)<8.7)){l='Drink';f=()=>{face2(d(WBOWL)<2?WBOWL:POND);me.act={k:'drink',t:0}}}
   else if(d(HYD)<.8){l='Sniff';f=()=>{face2(HYD);me.act={k:'greet',t:0};say(pickOf(['Otto was here at 9:40','Smells like news','A squirrel. Tuesday']))}}
-  else{const o=all.filter(q=>q!==me).sort((a,b)=>near2(a,me)-near2(b,me))[0];if(o&&near2(o,me)<(.9+me.H+o.H*.6)**2&&me.speed<3){l=`Say hello to ${nameOf(o.key)}`;f=()=>{face2(o);me.act={k:'greet',t:0};o.act={k:'greet',t:0};o.head=Math.atan2(me.x-o.x,me.z-o.z);if(!save.met.includes(o.key)){save.met.push(o.key);store();if(save.met.length>=9){say('You know every dog in the park');snd.chime()}}hearts(o,3);me.joy=Math.min(1,me.joy+.08)}}}
+  else{const o=all.filter(q=>q!==me).sort((a,b)=>near2(a,me)-near2(b,me))[0];if(o&&near2(o,me)<(.9+me.H+o.H*.6)**2&&me.speed<3){l=`Say hello to ${nameOf(o.key)}`;f=()=>{face2(o);me.act={k:'greet',t:0};o.act={k:'greet',t:0};o.head=Math.atan2(me.x-o.x,me.z-o.z);if(!save.met.includes(o.key)){save.met.push(o.key);store();if(save.met.length>=ORDER.length-1){say('You know every dog in the park');snd.chime()}}hearts(o,3);me.joy=Math.min(1,me.joy+.08)}}}
   if(ctxB.textContent!==(l||''))ctxB.textContent=l||'';ctxB.hidden=!l||!tray.hidden;ctxF=f}
 const face2=o=>{me.head=Math.atan2(o.x-me.x,o.z-me.z);me.speed=0};
 // name labels over nearby dogs
@@ -887,9 +930,9 @@ const game=window.game={R,tick,draw,play,openPick,choose,trick,throwBall,setWeat
 // ───────── opening ─────────
 resize();setWeather(WEATHER[save.weather]?save.weather:'sunny');snd.muted=save.mute;icons();
 const frame=()=>new Promise(r=>{let d=0;const f=()=>{if(!d){d=1;r()}};requestAnimationFrame(f);setTimeout(f,60)});
-for(let i=0;i<ORDER.length;i++){const k=ORDER[i];$('loadmsg').textContent=`Calling ${nameOf(k)}`;$('bar').style.width=8+i*8.6+'%';await frame();makeDog(k,i);face[k]=portrait(k)}
+for(let i=0;i<ORDER.length;i++){const k=ORDER[i];$('loadmsg').textContent=`Calling ${nameOf(k)}`;$('bar').style.width=8+i*86/ORDER.length+'%';await frame();makeDog(k,i);face[k]=portrait(k)}
 $('loadmsg').textContent='Letting the sheep out';$('bar').style.width='96%';await frame();addSheep();
-all.forEach((c,i)=>{const a=(i-4.5)/9*2.3;c.x=Math.sin(a)*(4.2+(i%3)*1.5);c.z=-2.6-Math.cos(a)*(1.6+(i%3)*1.7);c.y=floorY(c.x,c.z);c.head=rnd(-.8,.8);c.ai={s:'idle',t:rnd(0,5)}});
+all.forEach((c,i)=>{const a=(i/(ORDER.length-1)-.5)*2.3;c.x=Math.sin(a)*(4.2+(i%3)*1.5);c.z=-2.6-Math.cos(a)*(1.6+(i%3)*1.7);c.y=floorY(c.x,c.z);c.head=rnd(-.8,.8);c.ai={s:'idle',t:rnd(0,5)}});
 if(!dogs[save.breed])save.breed='golden';row();mode='pick';openPick();for(let i=0;i<40;i++)tick(.05);stepCam(.1,true);draw();$('load').classList.add('off');setTimeout(()=>$('load').remove(),700);
 window.ready=1;requestAnimationFrame(t=>{last=t;loop(t)});
 </script>

@@ -1,12 +1,14 @@
 # Dog park simulator
 
-A 3D dog game that runs in the browser, built with [three.js](https://threejs.org). Pick one of ten breeds, name it, and take it to the park.
+A 3D dog game that runs in the browser, built with [three.js](https://threejs.org). Play as Jaxx, a real scruffy mix, or pick one of ten breeds, name it, and take it to the park.
 
 **Play:** https://dog-park-simulator.stanislavlabs.com
 
 ## The dogs
 
-Golden retriever, Siberian husky, Pembroke corgi, standard poodle, Scottish terrier, Border collie, German shepherd, Goldendoodle, Saint Bernard and Old English sheepdog. Each has three coats, its own speed and herding skill, and a special trick.
+**Jaxx** is modelled on a real dog: silver mop, white toes, stub of a tail and a blue harness. His special trick is the head tilt.
+
+The ten breeds: Golden retriever, Siberian husky, Pembroke corgi, standard poodle, Scottish terrier, Border collie, German shepherd, Goldendoodle, Saint Bernard and Old English sheepdog. Each has three coats, its own speed and herding skill, and a special trick.
 
 ## Things to do
 
@@ -15,7 +17,7 @@ Golden retriever, Siberian husky, Pembroke corgi, standard poodle, Scottish terr
 - Dig up six buried bones
 - Clear the hurdles
 - Swim the pond, or slide on it when it snows
-- Meet the other nine dogs, and play as any of them
+- Meet the other ten dogs, and play as any of them
 
 ## Controls
 
